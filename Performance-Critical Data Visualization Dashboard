@@ -1,0 +1,229 @@
+npx create-next-app@latest performance-dashboard --typescript --app
+
+
+"use client";
+import React, { useEffect, useRef, useState, useCallback } from "react";
+
+interface DataPoint {
+  timestamp: number;
+  value: number;
+}
+
+interface PerformanceMetrics {
+  fps: number;
+  memory: number;
+}
+
+export default function DashboardPage() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [data, setData] = useState<DataPoint[]>([]);
+  const [fps, setFps] = useState(0);
+  const [memory, setMemory] = useState(0);
+  const [maxPoints, setMaxPoints] = useState(10000);
+  const [isRunning, setIsRunning] = useState(true);
+  const [scaleY, setScaleY] = useState(1);
+  const [zoom, setZoom] = useState(1);
+
+  // === Data Simulation (100ms Stream) =======================================
+  useEffect(() => {
+    if (!isRunning) return;
+    let t = 0;
+    const interval = setInterval(() => {
+      setData((prev) => {
+        const next = [
+          ...prev,
+          ...Array.from({ length: 100 }, () => ({
+            timestamp: t++,
+            value: Math.sin(t / 50) * 50 + Math.random() * 10,
+          })),
+        ];
+        return next.slice(-maxPoints);
+      });
+    }, 100);
+    return () => clearInterval(interval);
+  }, [isRunning, maxPoints]);
+
+  // === Performance Monitor ===================================================
+  useEffect(() => {
+    let frames = 0;
+    let last = performance.now();
+    const loop = () => {
+      frames++;
+      const now = performance.now();
+      if (now - last >= 1000) {
+        setFps(frames);
+        frames = 0;
+        last = now;
+        if ((performance as any).memory) {
+          const mem =
+            (performance as any).memory.usedJSHeapSize / 1048576; // MB
+          setMemory(Math.round(mem * 10) / 10);
+        }
+      }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }, []);
+
+  // === Canvas Rendering Loop ================================================
+  const drawChart = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d")!;
+    const { width, height } = canvas;
+    ctx.clearRect(0, 0, width, height);
+
+    if (data.length < 2) return;
+
+    ctx.strokeStyle = "#00ff88";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const visible = Math.floor(data.length / zoom);
+    const step = width / visible;
+    const offset = data.length - visible;
+    for (let i = 0; i < visible; i++) {
+      const d = data[offset + i];
+      const x = i * step;
+      const y = height / 2 - d.value * scaleY;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // FPS + Memory Overlay
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fillRect(10, 10, 150, 50);
+    ctx.fillStyle = "#00ff88";
+    ctx.font = "14px monospace";
+    ctx.fillText(`FPS: ${fps}`, 20, 30);
+    ctx.fillText(`Mem: ${memory} MB`, 20, 50);
+  }, [data, fps, memory, scaleY, zoom]);
+
+  useEffect(() => {
+    let id: number;
+    const animate = () => {
+      drawChart();
+      id = requestAnimationFrame(animate);
+    };
+    animate();
+    return () => cancelAnimationFrame(id);
+  }, [drawChart]);
+
+  // === Resize Handler ========================================================
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight - 120;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+
+  // === UI ===================================================================
+  return (
+    <div
+      style={{
+        background: "#181818",
+        color: "#fff",
+        height: "100vh",
+        width: "100%",
+        overflow: "hidden",
+        fontFamily: "system-ui, sans-serif",
+      }}
+    >
+      <div
+        style={{
+          padding: "10px",
+          background: "#222",
+          borderBottom: "1px solid #333",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
+        <div>
+          <h2>⚡ Real-Time Performance Dashboard</h2>
+          <p style={{ fontSize: "0.9em", opacity: 0.8 }}>
+            10,000+ points @ 60fps — Canvas Renderer
+          </p>
+        </div>
+        <div style={{ display: "flex", gap: "15px", alignItems: "center" }}>
+          <label>
+            Points:{" "}
+            <input
+              type="range"
+              min={1000}
+              max={50000}
+              step={1000}
+              value={maxPoints}
+              onChange={(e) => setMaxPoints(+e.target.value)}
+            />{" "}
+            {maxPoints}
+          </label>
+          <label>
+            Zoom:{" "}
+            <input
+              type="range"
+              min={1}
+              max={10}
+              value={zoom}
+              onChange={(e) => setZoom(+e.target.value)}
+            />{" "}
+            {zoom}x
+          </label>
+          <label>
+            ScaleY:{" "}
+            <input
+              type="range"
+              min={0.2}
+              max={3}
+              step={0.1}
+              value={scaleY}
+              onChange={(e) => setScaleY(+e.target.value)}
+            />{" "}
+            {scaleY.toFixed(1)}x
+          </label>
+          <button
+            onClick={() => setIsRunning((r) => !r)}
+            style={{
+              background: isRunning ? "#ff4444" : "#00aa44",
+              border: "none",
+              color: "white",
+              padding: "6px 12px",
+              borderRadius: "4px",
+              cursor: "pointer",
+            }}
+          >
+            {isRunning ? "Stop" : "Start"}
+          </button>
+        </div>
+      </div>
+
+      <canvas
+        ref={canvasRef}
+        style={{
+          display: "block",
+          background: "#111",
+          width: "100%",
+          height: "calc(100vh - 120px)",
+        }}
+      ></canvas>
+
+      <div
+        style={{
+          padding: "10px",
+          fontSize: "0.9em",
+          color: "#888",
+          textAlign: "center",
+          background: "#222",
+          borderTop: "1px solid #333",
+        }}
+      >
+        FPS: {fps} | Memory: {memory} MB | Data Points: {data.length}
+      </div>
+    </div>
+  );
+}
